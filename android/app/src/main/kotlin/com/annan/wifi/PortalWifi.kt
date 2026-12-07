@@ -53,8 +53,11 @@ class PortalWifi(
 
     fun status(): Map<String, Any?> {
         val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val wifiActive = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         return mapOf(
-            "onWifi" to (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true),
+            // A process bound to a WifiNetworkSpecifier network is online over
+            // Wi-Fi even when the system default route is still mobile data.
+            "onWifi" to (wifiActive || bound != null),
             "metered" to cm.isActiveNetworkMetered,
             "validated" to (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true),
             "bound" to (bound != null),
@@ -93,38 +96,63 @@ class PortalWifi(
         }
         if (connecting) return
         connecting = true
-        thread(name = "annan-wifi-probe") {
-            val already = probePortal()
-            main.post {
-                if (already) {
+        thread(name = "annan-wifi-connect") {
+            if (probePortal()) {
+                main.post {
                     connecting = false
                     succeeded(ssid)
-                    return@post
                 }
-                if (Build.VERSION.SDK_INT >= 29) {
-                    connectSpecifier(ssid, password)
-                } else {
-                    connectLegacy(ssid, password)
+                return@thread
+            }
+
+            if (Build.VERSION.SDK_INT >= 29) {
+                // Preferred: a suggestion becomes a normal saved network, so
+                // the whole phone (not just this app) is online, it re-joins
+                // by itself later, and its MAC/address stay stable. Android
+                // shows one "Allow suggested networks?" prompt.
+                val suggested = runCatching { addSuggestion(ssid, password) }.getOrDefault(false)
+                if (suggested && waitForPortal(6_000)) {
+                    main.post {
+                        connecting = false
+                        succeeded(ssid)
+                    }
+                    return@thread
                 }
+                // Fallback: app-scoped temporary network with the system
+                // "Connect to device" dialog. Works even if suggestions are
+                // refused or the OS is slow to associate.
+                main.post { connectSpecifier(ssid, password) }
+            } else {
+                main.post { connectLegacy(ssid, password) }
             }
         }
+    }
+
+    private fun addSuggestion(ssid: String, password: String): Boolean {
+        if (password.length < 8) return false
+        val suggestion = WifiNetworkSuggestion.Builder()
+            .setSsid(ssid)
+            .setWpa2Passphrase(password)
+            .build()
+        val status = wm.addNetworkSuggestions(listOf(suggestion))
+        // STATUS_OK or STATUS_NETWORK_SUGGESTIONS_ERROR_ADD_DUPLICATE both mean
+        // the network is already suggested.
+        return status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS ||
+            status == WifiManager.STATUS_NETWORK_SUGGESTIONS_ERROR_ADD_DUPLICATE
+    }
+
+    private fun waitForPortal(timeoutMs: Int): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (probePortal(1200)) return true
+            Thread.sleep(1500)
+        }
+        return false
     }
 
     @SuppressLint("MissingPermission")
     private fun connectSpecifier(ssid: String, password: String) {
         try {
-            // A suggestion lets the phone re-join later on its own. It is a
-            // best-effort extra: the specifier below is what opens the dialog.
-            if (password.length >= 8) {
-                runCatching {
-                    val suggestion = WifiNetworkSuggestion.Builder()
-                        .setSsid(ssid)
-                        .setWpa2Passphrase(password)
-                        .build()
-                    wm.addNetworkSuggestions(listOf(suggestion))
-                }
-            }
-
             val builder = WifiNetworkSpecifier.Builder().setSsid(ssid)
             if (password.isNotEmpty()) builder.setWpa2Passphrase(password)
             val request = NetworkRequest.Builder()

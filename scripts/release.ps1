@@ -46,11 +46,15 @@ if (-not $SkipBuild) {
     if (-not (Test-Path 'android/key.properties')) {
         throw 'Missing android/key.properties. Copy the key backup before publishing.'
     }
+    # Flutter writes JVM warnings to stderr; PowerShell 5.1 turns those into
+    # terminating errors when $ErrorActionPreference is Stop. Let them through.
+    $ErrorActionPreference = 'Continue'
     flutter build apk --release `
         --dart-define="WIFI_SSID=$ssid" `
         --dart-define="WIFI_PASSWORD=$password" `
         --dart-define="PORTAL_URL=$portal" `
-        --dart-define="APP_VERSION=$version"
+        --dart-define="APP_VERSION=$version" 2>&1 | Out-Host
+    $ErrorActionPreference = 'Stop'
 }
 
 $built = 'build\app\outputs\flutter-apk\app-release.apk'
@@ -64,9 +68,29 @@ Copy-Item $built $out -Force
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
 $apksigner = Get-ChildItem (Join-Path $sdk 'build-tools\*\apksigner.bat') -ErrorAction SilentlyContinue |
     Sort-Object FullName | Select-Object -Last 1
+
 if ($apksigner) {
+    # apksigner is a Java launcher; Flutter finds the JDK itself, this script
+    # has to point at the Android Studio runtime explicitly.
+    if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.exe'))) {
+        foreach ($candidate in @(
+            (Join-Path $env:ProgramFiles 'Android\Android Studio\jbr'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Android Studio\jbr')
+        )) {
+            if (Test-Path (Join-Path $candidate 'bin\java.exe')) {
+                $env:JAVA_HOME = $candidate
+                $env:PATH = "$candidate\bin;$env:PATH"
+                break
+            }
+        }
+    }
+    if (-not $env:JAVA_HOME) { throw 'JAVA_HOME is not set and no Android Studio JDK was found.' }
+
+    $ErrorActionPreference = 'Continue'
     $verify = & $apksigner.FullName verify --print-certs $out 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) { throw "Signature verification failed:`n$verify" }
+    $signExit = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($signExit -ne 0) { throw "Signature verification failed:`n$verify" }
     ($verify -split "`n" | Where-Object { $_ -match 'certificate DN|Verified using' } |
         Select-Object -First 3) | ForEach-Object { Write-Host "   $($_.Trim())" }
 }
@@ -95,13 +119,17 @@ One-tap Wi-Fi, live usage, alerts and QR sharing for Annan Wi-Fi.
 sha256: $hash
 "@ | Set-Content $notesFile -Encoding utf8
 
+    $ErrorActionPreference = 'Continue'
     gh release view "v$version" --repo $repo *> $null
-    if ($LASTEXITCODE -eq 0) {
+    $exists = ($LASTEXITCODE -eq 0)
+    if ($exists) {
         gh release upload "v$version" $out --repo $repo --clobber
     } else {
         gh release create "v$version" $out --repo $repo --title "Annan Wi-Fi $version" --notes-file $notesFile
     }
-    if ($LASTEXITCODE -ne 0) { throw 'GitHub release failed' }
+    $releaseExit = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($releaseExit -ne 0) { throw 'GitHub release failed' }
     Write-Host "== published v$version"
 }
 

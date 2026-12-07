@@ -1,4 +1,4 @@
-﻿<h1 align="center">Annan Wi-Fi</h1>
+<h1 align="center">Annan Wi-Fi</h1>
 
 <p align="center">One tap to join the hotspot. Live time and data left. Alerts before a pass runs out. A QR code for sharing. Self-updating.</p>
 
@@ -23,8 +23,8 @@ installing apps from your browser or file manager.
 
 | | |
 | --- | --- |
-| **One-tap join** | Tap **Connect & open portal**. Android shows its own "Connect to ANNAN-WiFi?" dialog (there is no silent-join API on modern Android), the phone joins without the password being typed, and the portal opens inside the app. |
-| **Portal shell** | The full payment flow Ã¢â‚¬â€ plans, M-Pesa number, STK prompt, session Ã¢â‚¬â€ runs in an in-app WebView. No browser, no address bar. |
+| **One-tap join** | Tap **Connect & open portal**. Android asks once to trust the network (no password typing), the phone joins, and the portal opens inside the app. The network is saved, so later visits join by themselves. |
+| **Portal shell** | The full payment flow (plans, M-Pesa number, STK prompt, session) runs in an in-app WebView. No browser, no address bar. |
 | **Live usage** | Time left and data left, refreshed from the hotspot every 5 s, with a countdown that ticks every second while the app is open. |
 | **Background alerts** | A small ongoing notification watches the hotspot even when the app is closed. It tells you when you have joined and have no pass, at 80% and 95% data, at 10 and 2 minutes left, and when a pass ends. |
 | **QR sharing** | A standard `WIFI:` QR code with the network name and password, plus the portal link. Anyone can scan it with a normal camera to join. |
@@ -38,16 +38,20 @@ installing apps from your browser or file manager.
 
 ## How the one-tap join works
 
-Android 10 and newer do not let apps save a Wi-Fi network and connect to it
-silently. The supported path is a `WifiNetworkSpecifier`: the app names the
-network and the passphrase, Android shows a single confirmation dialog, and on
-approval the network is available to the app. The app then binds its process to
-that network so the WebView can reach the LAN portal even while mobile data is
-the phone's default route.
+Android does not let apps save a Wi-Fi network silently. The app does the next
+best thing: it hands Android a **network suggestion** (SSID and passphrase).
+Android asks once ("Allow suggested Wi-Fi networks?"), saves it like a network
+the guest added by hand, and connects. From then on the phone joins the hotspot
+by itself, every app gets the internet, and the address stays stable.
 
-- **Android 10+**: system dialog, no password typing. A `WifiNetworkSuggestion`
-  is added as a best-effort extra so the phone can re-join on its own later.
-- **Android 7Ã¢â‚¬â€œ9**: the legacy `WifiManager.addNetwork` path is used. Android
+If the suggestion is refused, or the OS does not associate within about
+15 seconds, the app falls back to a `WifiNetworkSpecifier` request: Android
+shows a "Connect to device" dialog and the network is available to this app
+only. That still gets the guest to the portal and paid, just without the rest of
+the phone sharing the connection.
+
+- **Android 10+**: suggestion first, specifier fallback. No password typing.
+- **Android 7-9**: the legacy `WifiManager.addNetwork` path is used. Android
   requires location permission for that API, so the app asks once if needed.
 - If the phone is already on the hotspot, the app skips all of this and just
   opens the portal.
@@ -76,6 +80,11 @@ older portals return 404 for `/api/*` and the app still works as a WebView
 shell, just without live figures or alerts. The exact shapes are in
 [docs/API.md](docs/API.md).
 
+Android gives a phone a new DHCP address when it rejoins the hotspot (its MAC is
+randomised per network). Since passes are enforced by address, the app remembers
+the pass id and calls `POST /api/adopt` to re-key it to the phone's new address,
+so an hour of paid time does not disappear just because the Wi-Fi was toggled.
+
 ## Notifications
 
 Alerts run in a foreground service (`specialUse` type) that starts when you
@@ -83,7 +92,7 @@ turn on **Background alerts** and comes back with the app after a restart.
 
 | Channel | When |
 | --- | --- |
-| `wifi_join` | You joined the hotspot and have no active pass Ã¢â‚¬â€ "Buy a Wi-Fi pass to browse" |
+| `wifi_join` | You joined the hotspot and have no active pass: "Buy a Wi-Fi pass to browse" |
 | `usage_alerts` | 80% and 95% of data used; 10 and 2 minutes left; pass ended |
 | `watch_status` | The quiet ongoing notification with the live time/data left |
 | `updates` | A new release is downloaded and ready to install |
@@ -99,7 +108,7 @@ Studio.
 
 ```powershell
 git clone https://github.com/01annanogero-coder/annan-wifi-app.git
-cd annan-wifi
+cd annan-wifi-app
 copy wifi.local.example.json wifi.local.json   # then edit the password
 flutter pub get
 flutter build apk --debug
@@ -125,10 +134,10 @@ On every launch the app reads
 `https://api.github.com/repos/01annanogero-coder/annan-wifi-app/releases/latest`.
 If the tag is newer and Wi-Fi is available, it downloads the release APK into
 app-private storage, checks its byte size and SHA-256 (GitHub provides both),
-and installs it through `PackageInstaller` Ã¢â‚¬â€ which means Android shows its own
-"Update this app?" prompt. The next launch (or Settings Ã¢â€ â€™ Install) does the same.
-An update only installs over an APK signed with the same key, so the keystore in
-`keys/` must never be lost.
+and installs it through `PackageInstaller`, which means Android shows its own
+"Update this app?" prompt. The next launch (or Settings > Install) does the
+same. An update only installs over an APK signed with the same key, so the
+keystore in `keys/` must never be lost.
 
 ## Project layout
 
@@ -154,8 +163,10 @@ phone. Usage and payments stay in the hotspot's own database.
 
 ## Known limitations
 
-- Android always shows its own confirmation before joining a network; one tap in
-  the app plus one "Connect" is the minimum possible on Android 10+.
+- Android always requires one confirmation before trusting a suggested network;
+  that is the minimum possible on modern Android.
+- The specifier fallback network is app-only. If you see the "Connect to device"
+  dialog instead of the suggestion prompt, only this app is using the hotspot.
 - The phone must be within range of the hotspot, and the laptop must be awake
   for the portal to answer.
 - Background alerts need the ongoing notification to stay visible; some phones
@@ -168,5 +179,4 @@ phone. Usage and payments stay in the hotspot's own database.
 
 ## License
 
-MIT Ã¢â‚¬â€ see [LICENSE](LICENSE).
-
+MIT, see [LICENSE](LICENSE).

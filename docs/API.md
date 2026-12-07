@@ -68,6 +68,23 @@ Same session object, by id:
 
 Cheap poll while waiting for M-Pesa. `"unknown"` for an unknown id.
 
+## `POST /api/adopt`
+
+Body: `{"session": "<id>"}`. Re-keys an **active** pass to the caller's current
+address. Phones come back on a new DHCP address after rejoining (Android
+randomises the MAC per network), and passes are enforced by address, so without
+this a guest's remaining time and data would look lost.
+
+| Result | Meaning |
+| --- | --- |
+| 200 `{"ok": true, "session": {…}}` | The pass now belongs to this address |
+| 404 `{"ok": false, "error": "unknown session"}` | Id not found |
+| 409 | Pass is expired, used up, or not active |
+
+The session id is a bearer token: whoever knows it is treated as the guest. It
+appears in the `/session/<id>` URL after payment, and the app remembers it per
+device. This is what lets the app restore a pass after the phone's IP changes.
+
 ## `GET /api/wifi`
 
 ```json

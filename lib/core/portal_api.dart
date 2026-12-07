@@ -74,4 +74,39 @@ class PortalApi {
     if (s is Map<String, dynamic>) return WifiSession.fromJson(s);
     return null;
   }
+
+  /// Re-keys an active pass to this phone after it comes back on a new
+  /// address. Returns the recovered session, or null plus whether the server
+  /// definitively rejected it (expired, used up, unknown) rather than being
+  /// unreachable for a moment.
+  Future<AdoptResult> adopt(String id) async {
+    if (id.isEmpty) return const AdoptResult(null, false);
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/api/adopt'),
+            headers: const {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({'session': id}),
+          )
+          .timeout(const Duration(seconds: 4));
+      final body = jsonDecode(res.body);
+      if (body is Map<String, dynamic>) {
+        final s = body['session'];
+        if (s is Map<String, dynamic>) return AdoptResult(WifiSession.fromJson(s), false);
+      }
+      return AdoptResult(null, res.statusCode == 404 || res.statusCode == 409);
+    } catch (_) {
+      return const AdoptResult(null, false);
+    }
+  }
+}
+
+class AdoptResult {
+  const AdoptResult(this.session, this.rejected);
+
+  final WifiSession? session;
+  final bool rejected;
 }

@@ -138,7 +138,7 @@ class _ConnectCard extends StatelessWidget {
             ),
           ),
           const Text(
-            'Android shows its own confirmation the first time. After that the phone remembers the network.',
+            'Android asks once to trust the network. After that the phone joins on its own.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 11.5, color: kMuted, height: 1.4),
           ),

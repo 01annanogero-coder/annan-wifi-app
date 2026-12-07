@@ -43,6 +43,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   String _appVersion = '';
   String? _capturedSessionId;
+  String? _lastSessionId;
+  String? _adoptTried;
   DateTime? _expiresAt;
   int _seconds = 0;
 
@@ -60,6 +62,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     portalUrl = _readPref('portal_url') ?? Config.portalUrl;
     wifiSsid = _readPref('wifi_ssid') ?? Config.wifiSsid;
     wifiPassword = _readPref('wifi_password') ?? Config.wifiPassword;
+    _lastSessionId = _readPref('last_session_id');
     _api = PortalApi(portalUrl);
 
     _events = bridge.events.listen(_onEvent);
@@ -172,12 +175,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         final sessionFuture = _api.me();
         final info = await wifiFuture;
         if (info != null) await _mergeWifi(info);
-        final s = await sessionFuture;
+        var s = await sessionFuture;
+        s ??= await _recoverSession();
         _applySession(s);
         lastRefresh = DateTime.now();
       } else if (!wifi.onWifi) {
         _applySession(null);
       }
+      if (!reachable) _adoptTried = null;
     } finally {
       refreshing = false;
       notifyListeners();
@@ -201,6 +206,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   void _applySession(WifiSession? s) {
     session = s;
+    if (s != null && s.id.isNotEmpty && s.id != _lastSessionId) {
+      _lastSessionId = s.id;
+      unawaited(_prefs.setString('last_session_id', s.id));
+    }
     if (s != null && s.isActive) {
       _seconds = s.secondsLeft;
       _expiresAt = DateTime.now().add(Duration(seconds: s.secondsLeft));
@@ -208,6 +217,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _seconds = s?.secondsLeft ?? 0;
       _expiresAt = null;
     }
+  }
+
+  /// The phone's address can change when Android rejoins the hotspot (it
+  /// randomises the MAC per network). The portal keys passes by address, so
+  /// ask it to re-key the pass this app remembers.
+  Future<WifiSession?> _recoverSession() async {
+    final sid = _lastSessionId;
+    if (sid == null || sid.isEmpty || _adoptTried == sid) return null;
+    _adoptTried = sid;
+    final result = await _api.adopt(sid);
+    if (result.session != null) return result.session;
+    if (result.rejected) {
+      _lastSessionId = null;
+      await _prefs.remove('last_session_id');
+    }
+    return null;
   }
 
   Future<void> connect() async {
@@ -218,6 +243,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     connecting = true;
+    _adoptTried = null;
     _flash('Opening $wifiName\u2026');
     notifyListeners();
     await bridge.connect(wifiSsid, wifiPassword);
@@ -254,6 +280,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final id = segs[1];
       if (id.isNotEmpty && id != _capturedSessionId) {
         _capturedSessionId = id;
+        _lastSessionId = id;
+        _adoptTried = null;
+        unawaited(_prefs.setString('last_session_id', id));
         unawaited(_pollSession(id));
       }
     }
