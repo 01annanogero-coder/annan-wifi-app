@@ -136,6 +136,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   leading: const Icon(Icons.settings_input_antenna_rounded, color: kBrand),
                   title: const Text('Android Wi-Fi settings',
                       style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5)),
+                  subtitle: const Text(
+                    'Join ANNAN-WiFi there to put every app online',
+                    style: TextStyle(fontSize: 12, color: kMuted),
+                  ),
                   trailing: const Icon(Icons.chevron_right_rounded, color: kMuted),
                   onTap: s.openWifiSettings,
                 ),

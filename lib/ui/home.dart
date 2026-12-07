@@ -138,7 +138,7 @@ class _ConnectCard extends StatelessWidget {
             ),
           ),
           const Text(
-            'Android asks once to trust the network. After that the phone joins on its own.',
+            'Android asks you to confirm the network \u2014 its own security rule, not a password.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 11.5, color: kMuted, height: 1.4),
           ),

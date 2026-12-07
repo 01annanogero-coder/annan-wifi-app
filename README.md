@@ -23,7 +23,7 @@ installing apps from your browser or file manager.
 
 | | |
 | --- | --- |
-| **One-tap join** | Tap **Connect & open portal**. Android asks once to trust the network (no password typing), the phone joins, and the portal opens inside the app. The network is saved, so later visits join by themselves. |
+| **One-tap join** | Tap **Connect & open portal**. Android shows its own "Connect to device" dialog (there is no silent-join API on modern Android), the phone joins without the password being typed, and the portal opens inside the app. |
 | **Portal shell** | The full payment flow (plans, M-Pesa number, STK prompt, session) runs in an in-app WebView. No browser, no address bar. |
 | **Live usage** | Time left and data left, refreshed from the hotspot every 5 s, with a countdown that ticks every second while the app is open. |
 | **Background alerts** | A small ongoing notification watches the hotspot even when the app is closed. It tells you when you have joined and have no pass, at 80% and 95% data, at 10 and 2 minutes left, and when a pass ends. |
@@ -38,19 +38,19 @@ installing apps from your browser or file manager.
 
 ## How the one-tap join works
 
-Android does not let apps save a Wi-Fi network silently. The app does the next
-best thing: it hands Android a **network suggestion** (SSID and passphrase).
-Android asks once ("Allow suggested Wi-Fi networks?"), saves it like a network
-the guest added by hand, and connects. From then on the phone joins the hotspot
-by itself, every app gets the internet, and the address stays stable.
+Android does not let apps save a Wi-Fi network and connect to it silently. The
+supported path is a `WifiNetworkSpecifier`: the app names the network and the
+passphrase, Android shows a single "Connect to device" dialog, and on approval
+the network is available to the app. No password typing.
 
-If the suggestion is refused, or the OS does not associate within about
-15 seconds, the app falls back to a `WifiNetworkSpecifier` request: Android
-shows a "Connect to device" dialog and the network is available to this app
-only. That still gets the guest to the portal and paid, just without the rest of
-the phone sharing the connection.
+That dialog is Android's rule, and so is the next part: a specifier network is
+scoped to the app that asked for it. The app's WebView and the portal work
+normally, but other apps stay on mobile data. To put the whole phone on the
+hotspot, join **ANNAN-WiFi** once from Android's Wi-Fi settings. The password is
+on the Share screen (and on the sign at the shop), and the app still opens the
+portal by itself afterwards.
 
-- **Android 10+**: suggestion first, specifier fallback. No password typing.
+- **Android 10+**: the specifier dialog, no password typing.
 - **Android 7-9**: the legacy `WifiManager.addNetwork` path is used. Android
   requires location permission for that API, so the app asks once if needed.
 - If the phone is already on the hotspot, the app skips all of this and just
@@ -163,10 +163,10 @@ phone. Usage and payments stay in the hotspot's own database.
 
 ## Known limitations
 
-- Android always requires one confirmation before trusting a suggested network;
-  that is the minimum possible on modern Android.
-- The specifier fallback network is app-only. If you see the "Connect to device"
-  dialog instead of the suggestion prompt, only this app is using the hotspot.
+- A `WifiNetworkSpecifier` network belongs to this app. Other apps keep using
+  mobile data until the phone joins ANNAN-WiFi from Android Wi-Fi settings.
+- Android always asks before letting an app join a network; that confirmation
+  cannot be skipped.
 - The phone must be within range of the hotspot, and the laptop must be awake
   for the portal to answer.
 - Background alerts need the ongoing notification to stay visible; some phones

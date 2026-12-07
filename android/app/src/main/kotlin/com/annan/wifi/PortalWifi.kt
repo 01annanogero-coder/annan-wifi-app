@@ -12,7 +12,6 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
-import android.net.wifi.WifiNetworkSuggestion
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -104,50 +103,14 @@ class PortalWifi(
                 }
                 return@thread
             }
-
-            if (Build.VERSION.SDK_INT >= 29) {
-                // Preferred: a suggestion becomes a normal saved network, so
-                // the whole phone (not just this app) is online, it re-joins
-                // by itself later, and its MAC/address stay stable. Android
-                // shows one "Allow suggested networks?" prompt.
-                val suggested = runCatching { addSuggestion(ssid, password) }.getOrDefault(false)
-                if (suggested && waitForPortal(6_000)) {
-                    main.post {
-                        connecting = false
-                        succeeded(ssid)
-                    }
-                    return@thread
+            main.post {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    connectSpecifier(ssid, password)
+                } else {
+                    connectLegacy(ssid, password)
                 }
-                // Fallback: app-scoped temporary network with the system
-                // "Connect to device" dialog. Works even if suggestions are
-                // refused or the OS is slow to associate.
-                main.post { connectSpecifier(ssid, password) }
-            } else {
-                main.post { connectLegacy(ssid, password) }
             }
         }
-    }
-
-    private fun addSuggestion(ssid: String, password: String): Boolean {
-        if (password.length < 8) return false
-        val suggestion = WifiNetworkSuggestion.Builder()
-            .setSsid(ssid)
-            .setWpa2Passphrase(password)
-            .build()
-        val status = wm.addNetworkSuggestions(listOf(suggestion))
-        // STATUS_OK or STATUS_NETWORK_SUGGESTIONS_ERROR_ADD_DUPLICATE both mean
-        // the network is already suggested.
-        return status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS ||
-            status == WifiManager.STATUS_NETWORK_SUGGESTIONS_ERROR_ADD_DUPLICATE
-    }
-
-    private fun waitForPortal(timeoutMs: Int): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (probePortal(1200)) return true
-            Thread.sleep(1500)
-        }
-        return false
     }
 
     @SuppressLint("MissingPermission")
