@@ -703,9 +703,15 @@ class _SpeedCard extends StatelessWidget {
     final speed = state.speed;
     final last = state.lastSpeed;
     final running = speed.running;
+    void openSpeed() => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const SpeedTestPage()),
+        );
 
-    return SectionCard(
-      child: Column(
+    return InkWell(
+      onTap: openSpeed,
+      borderRadius: BorderRadius.circular(18),
+      child: SectionCard(
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -784,7 +790,8 @@ class _SpeedCard extends StatelessWidget {
           ),
         ],
       ),
-    );
+    ),
+  );
   }
 }
 
