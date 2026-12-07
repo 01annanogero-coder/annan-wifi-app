@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -8,6 +9,7 @@ import 'config.dart';
 import 'models.dart';
 import 'native.dart';
 import 'portal_api.dart';
+import 'speed_test.dart';
 
 /// Everything the screens read: connection state, live session, settings.
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
@@ -27,6 +29,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool ready = false;
   bool refreshing = false;
   bool connecting = false;
+  bool firstSyncDone = false;
 
   WifiSession? session;
   DateTime? lastRefresh;
@@ -34,6 +37,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool notificationsAllowed = false;
   bool watchEnabled = false;
   UpdateStatus? update;
+
+  /// Last measured speed and the automatic-test preferences.
+  final SpeedTestController speed = SpeedTestController();
+  SpeedTestResult? lastSpeed;
+  bool autoSpeedTest = true;
+  DateTime? _lastAutoSpeedAt;
+
+  bool batteryOptimized = false;
+  String? connectErrorReason;
+  DateTime? connectErrorAt;
+  bool needsOnboarding = false;
 
   int tabIndex = 0;
   int portalReloadToken = 0;
@@ -52,6 +66,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _poll;
   Timer? _connectTimeout;
   Timer? _noticeTimer;
+  Timer? _firstSyncTimer;
   bool _foreground = true;
   StreamSubscription<Map<String, dynamic>>? _events;
 
@@ -65,16 +80,45 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _lastSessionId = _readPref('last_session_id');
     _api = PortalApi(portalUrl);
 
+    autoSpeedTest = _prefs.getBool('auto_speed_test') ?? true;
+    lastSpeed = SpeedTestResult.fromPrefs(_readPref('last_speed'));
+    final autoAt = _readPref('last_auto_speed');
+    _lastAutoSpeedAt = autoAt == null ? null : DateTime.tryParse(autoAt);
+    needsOnboarding = !(_prefs.getBool('onboarding_done') ?? false);
+
+    speed.addListener(_onSpeedTick);
+    speed.onResult = _onSpeedResult;
+    if (lastSpeed != null) {
+      // Show the last stored result when the page is opened before any test in
+      // this run.
+      speed
+        ..downloadMbps = lastSpeed!.downloadMbps
+        ..uploadMbps = lastSpeed!.uploadMbps
+        ..latencyMs = lastSpeed!.latencyMs
+        ..lastResult = lastSpeed;
+    }
+
     _events = bridge.events.listen(_onEvent);
     WidgetsBinding.instance.addObserver(this);
 
     // The local Wi-Fi state is instant; everything network-bound happens after
     // the first frame so the app never sits on the splash screen.
     wifi = await bridge.wifiStatus();
+    batteryOptimized = await bridge.batteryOptimized();
     ready = true;
     _startTimers();
     notifyListeners();
 
+    // Start syncing immediately; the system-state lookups below must never
+    // delay (or block) the first session fetch. If the network stack hangs on
+    // a bad portal address, show the diagnostics after a few seconds anyway.
+    unawaited(refresh(silent: true));
+    _firstSyncTimer?.cancel();
+    _firstSyncTimer = Timer(const Duration(seconds: 4), () {
+      if (firstSyncDone) return;
+      firstSyncDone = true;
+      notifyListeners();
+    });
     unawaited(_afterFirstFrame());
   }
 
@@ -87,7 +131,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final action = await bridge.consumeAction();
     if (action == 'openPortal') tabIndex = 1;
     notifyListeners();
-    await refresh(silent: true);
   }
 
   String? _readPref(String key) {
@@ -118,6 +161,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _foreground = true;
       unawaited(_consumeLaunchAction());
+      unawaited(_refreshSystemState());
       unawaited(refresh(silent: true));
     } else if (state == AppLifecycleState.paused) {
       _foreground = false;
@@ -153,6 +197,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   bool get needsPass => session == null || session!.isOver;
 
+  bool get canInstallApk => update?.canInstall ?? true;
+
+  bool get syncStale =>
+      lastRefresh != null &&
+      DateTime.now().difference(lastRefresh!) > const Duration(seconds: 60);
+
   // ---------------------------------------------------------------- actions
 
   Future<void> refresh({bool silent = false}) async {
@@ -160,37 +210,133 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     refreshing = true;
     if (!silent) notifyListeners();
     try {
-      wifi = await bridge.wifiStatus();
-
-      final checks = await Future.wait<bool>([
-        _api.ping(),
-        bridge.portalReachable(),
-      ]);
-      final reachable = checks[0] || checks[1];
-      portalReachable = reachable;
-
-      if (reachable) {
-        // Both start together; each has a short timeout of its own.
-        final wifiFuture = _api.wifi();
-        final sessionFuture = _api.me();
-        final info = await wifiFuture;
-        if (info != null) await _mergeWifi(info);
-        var s = await sessionFuture;
-        s ??= await _recoverSession();
-        _applySession(s);
-        lastRefresh = DateTime.now();
-      } else if (!wifi.onWifi) {
-        _applySession(null);
-      }
-      if (!reachable) _adoptTried = null;
+      // A hung socket on a dead portal address must never leave the UI on
+      // "checking" forever.
+      await _refreshOnce().timeout(const Duration(seconds: 8));
+    } catch (_) {
+      // Keep the last known figures; the stale banner explains them.
     } finally {
       refreshing = false;
+      firstSyncDone = true;
       notifyListeners();
     }
   }
 
-  Future<void> _mergeWifi(WifiInfo info) async {
-    var changed = false;
+  Future<void> _refreshOnce() async {
+    wifi = await bridge.wifiStatus();
+
+    final checks = await Future.wait<bool>([
+      _api.ping(),
+      bridge.portalReachable(),
+    ]);
+    final reachable = checks[0] || checks[1];
+    portalReachable = reachable;
+
+    if (reachable) {
+      // Both start together; each has a short timeout of its own.
+      final wifiFuture = _api.wifi();
+      final sessionFuture = _api.me();
+      final info = await wifiFuture;
+      if (info != null) await _mergeWifi(info);
+      var s = await sessionFuture;
+      s ??= await _recoverSession();
+      _applySession(s);
+      lastRefresh = DateTime.now();
+      if (s != null && s.isActive) _maybeAutoSpeed(s);
+    } else if (!wifi.onWifi) {
+      _applySession(null);
+    }
+    if (!reachable) _adoptTried = null;
+  }
+
+  // ------------------------------------------------------------- speed test
+
+  void _onSpeedTick() => notifyListeners();
+
+  void _onSpeedResult(SpeedTestResult result) {
+    lastSpeed = result;
+    unawaited(_prefs.setString('last_speed', jsonEncode(result.toJson())));
+    notifyListeners();
+  }
+
+  Future<void> runSpeedTest() async {
+    if (session?.isActive != true) {
+      _flash('Buy a pass first \u2014 the speed test needs internet.');
+      notifyListeners();
+      return;
+    }
+    await speed.run();
+  }
+
+  void stopSpeedTest() => speed.stop();
+
+  Future<void> setAutoSpeedTest(bool enabled) async {
+    autoSpeedTest = enabled;
+    await _prefs.setBool('auto_speed_test', enabled);
+    notifyListeners();
+  }
+
+  /// One quick test per six hours, and only with data to spare. A speed test is
+  /// real traffic off the guest's pass, so this is deliberately not running
+  /// continuously on every launch.
+  void _maybeAutoSpeed(WifiSession s) {
+    if (!autoSpeedTest || speed.running) return;
+    if (!s.isActive || s.secondsLeft <= 0 || s.dataLeftMb < 40) return;
+    final now = DateTime.now();
+    if (_lastAutoSpeedAt != null &&
+        now.difference(_lastAutoSpeedAt!) < const Duration(hours: 6)) {
+      return;
+    }
+    _lastAutoSpeedAt = now;
+    unawaited(_prefs.setString('last_auto_speed', now.toIso8601String()));
+    unawaited(speed.run(quick: true, automatic: true));
+  }
+
+  // --------------------------------------------------------- system state
+
+  Future<void> _refreshSystemState() async {
+    batteryOptimized = await bridge.batteryOptimized();
+    update = await bridge.updateStatus();
+    notifyListeners();
+  }
+
+  Future<void> refreshBattery() async {
+    final value = await bridge.batteryOptimized();
+    if (value != batteryOptimized) {
+      batteryOptimized = value;
+      notifyListeners();
+    }
+  }
+
+  Future<void> requestIgnoreBattery() async {
+    await bridge.requestIgnoreBattery();
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    await refreshBattery();
+  }
+
+  Future<void> openInstallSettings() async {
+    await bridge.openInstallSettings();
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    update = await bridge.updateStatus();
+    notifyListeners();
+  }
+
+  Future<void> openAppSettings() => bridge.openAppSettings();
+
+  // ------------------------------------------------------------ onboarding
+
+  Future<void> completeOnboarding() async {
+    needsOnboarding = false;
+    await _prefs.setBool('onboarding_done', true);
+    notifyListeners();
+  }
+
+  Future<void> replayOnboarding() async {
+    needsOnboarding = true;
+    notifyListeners();
+  }
+
+  Future<void> _mergeWifi(WifiInfo info) async {    var changed = false;
     if (info.ssid.isNotEmpty && info.ssid != wifiSsid) {
       wifiSsid = info.ssid;
       await _prefs.setString('wifi_ssid', info.ssid);
@@ -244,6 +390,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     connecting = true;
     _adoptTried = null;
+    connectErrorReason = null;
+    connectErrorAt = null;
     _flash('Opening $wifiName\u2026');
     notifyListeners();
     await bridge.connect(wifiSsid, wifiPassword);
@@ -251,7 +399,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _connectTimeout = Timer(const Duration(seconds: 130), () {
       if (!connecting) return;
       connecting = false;
-      _flash('Could not join $wifiName automatically. You can also pick it in Wi-Fi settings.');
+      connectErrorReason = 'timeout';
+      connectErrorAt = DateTime.now();
       notifyListeners();
     });
   }
@@ -406,15 +555,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (ok) {
         wifi = WifiStatus(onWifi: true, metered: wifi.metered, bound: true);
         portalReachable = true;
+        connectErrorReason = null;
+        connectErrorAt = null;
         _flash('Connected to ${e['ssid'] ?? wifiName}. Opening the portal\u2026');
         goTab(1);
         reloadPortal();
         unawaited(refresh(silent: true));
       } else {
         final reason = (e['reason'] ?? '').toString();
+        connectErrorReason = reason.isEmpty ? 'failed' : reason;
+        connectErrorAt = DateTime.now();
         _flash(reason == 'cancelled'
             ? 'Connection cancelled.'
-            : 'Could not join $wifiName${reason.isEmpty ? '' : ' ($reason)'}.');
+            : 'Could not join $wifiName. Tap for details.');
       }
     } else if (type == 'permission') {
       notificationsAllowed = e['notifications'] == true;
@@ -445,7 +598,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _poll?.cancel();
     _connectTimeout?.cancel();
     _noticeTimer?.cancel();
+    _firstSyncTimer?.cancel();
     _events?.cancel();
+    speed.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

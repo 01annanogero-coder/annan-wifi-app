@@ -1,4 +1,4 @@
-﻿import 'package:annan_wifi/core/format.dart';
+import 'package:annan_wifi/core/format.dart';
 import 'package:annan_wifi/core/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -49,6 +49,23 @@ void main() {
       final s = WifiSession.fromJson({'percent_used': 140, 'seconds_left': -20});
       expect(s.percentUsed, 100);
       expect(s.secondsLeft, 0);
+    });
+  });
+
+  group('UpdateStatus', () {
+    test('offers a newer release', () {
+      const update = UpdateStatus(current: '1.0.2', latest: '1.1.0');
+      expect(update.hasUpdate, isTrue);
+    });
+
+    test('never offers an older release as an update', () {
+      const update = UpdateStatus(current: '1.1.0', latest: '1.0.2');
+      expect(update.hasUpdate, isFalse);
+    });
+
+    test('compares numeric parts, not strings', () {
+      const update = UpdateStatus(current: '1.2.9', latest: '1.2.10');
+      expect(update.hasUpdate, isTrue);
     });
   });
 

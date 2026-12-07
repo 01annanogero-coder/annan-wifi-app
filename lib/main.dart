@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'core/app_state.dart';
 import 'ui/home.dart';
+import 'ui/onboarding.dart';
 import 'ui/portal.dart';
 import 'ui/scope.dart';
 import 'ui/settings.dart';
@@ -56,6 +57,9 @@ class RootShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     if (!state.ready) return const SplashScreen();
+    if (state.needsOnboarding) {
+      return OnboardingScreen(onDone: () => state.completeOnboarding());
+    }
 
     return Scaffold(
       body: IndexedStack(

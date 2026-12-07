@@ -25,15 +25,24 @@ installing apps from your browser or file manager.
 | --- | --- |
 | **One-tap join** | Tap **Connect & open portal**. Android shows its own "Connect to device" dialog (there is no silent-join API on modern Android), the phone joins without the password being typed, and the portal opens inside the app. |
 | **Portal shell** | The full payment flow (plans, M-Pesa number, STK prompt, session) runs in an in-app WebView. No browser, no address bar. |
-| **Live usage** | Time left and data left, refreshed from the hotspot every 5 s, with a countdown that ticks every second while the app is open. |
+| **Live usage** | Time left and data left, refreshed from the hotspot every 5 s, with a countdown that ticks every second while the app is open. Every figure shows when it was last synced. |
+| **Speed test** | A dial with a 0-100+ Mbps scale, live download and upload readings, latency and data used, plus **Stop**. An automatic quick test runs at most every 6 hours while a pass is active. |
 | **Background alerts** | A small ongoing notification watches the hotspot even when the app is closed. It tells you when you have joined and have no pass, at 80% and 95% data, at 10 and 2 minutes left, and when a pass ends. |
+| **Honest failures** | When a join fails it says why: user cancelled, hotspot not found or out of range, Android blocked it, or the phone is connected but the portal is not answering. |
 | **QR sharing** | A standard `WIFI:` QR code with the network name and password, plus the portal link. Anyone can scan it with a normal camera to join. |
-| **Self-update** | Checks this repository's latest release on launch, downloads quietly on Wi-Fi, verifies size and SHA-256, and hands the APK to Android's installer. No Play Store. |
+| **Expired passes** | A red "Your pass ended" card explains whether time or data ran out and puts **Buy another pass** front and centre. |
+| **First-run intro** | Three short slides, replayable from Settings. |
+| **Self-update** | Checks this repository's latest release on launch, shows **what's new before installing**, downloads quietly on Wi-Fi, verifies size and SHA-256, and hands the APK to Android's installer. No Play Store. |
 
 <p align="center">
   <img src="docs/screenshots/portal.png" alt="Portal inside the app: plans and M-Pesa" width="240">
+  <img src="docs/screenshots/speed.png" alt="Speed test dial: 13.8 Mbps download, 5.21 upload, 131 ms" width="240">
   <img src="docs/screenshots/share.png" alt="Wi-Fi QR code and credentials" width="240">
+</p>
+<p align="center">
   <img src="docs/screenshots/notifications.png" alt="Ongoing notification with live time and data left" width="240">
+  <img src="docs/screenshots/expired.png" alt="Expired pass with a prominent Buy another pass button" width="240">
+  <img src="docs/screenshots/onboarding.png" alt="First-run intro" width="240">
 </p>
 
 ## How the one-tap join works
@@ -84,6 +93,32 @@ Android gives a phone a new DHCP address when it rejoins the hotspot (its MAC is
 randomised per network). Since passes are enforced by address, the app remembers
 the pass id and calls `POST /api/adopt` to re-key it to the phone's new address,
 so an hour of paid time does not disappear just because the Wi-Fi was toggled.
+
+## Speed test
+
+Tap **Check internet speed** on Home, or open **Settings > Speed**. The dial
+moves with the live rate while data flows, then settles on the final download,
+upload, latency and how much of the pass the test used. **Stop** cancels
+immediately.
+
+- Measured against Cloudflare's public speed-test endpoints, the same service
+  `speed.cloudflare.com` uses. No key, no account.
+- A full test moves about 12 MB (10 MB down, 2 MB up). The automatic test moves
+  about 5 MB, runs at most every 6 hours, and is skipped when less than 40 MB is
+  left on the pass. Both are real traffic off the pass, so they are deliberately
+  not continuous.
+- Turn the automatic test off under **Settings > Speed**.
+
+## Client feedback
+
+| Area | What changed |
+| --- | --- |
+| Connection failures | The connect card explains the actual failure: cancelled, hotspot not found / out of range, Android blocked it, or Wi-Fi is up but the portal is not answering (with the last successful sync). Settings has a live Wi-Fi / portal / last-sync / battery diagnostic. |
+| Background service | A "Keep alerts running" card shows whether Android may pause the watcher, with a one-tap "Allow background" prompt and an app-settings shortcut. |
+| Updates | Release notes from GitHub are shown in Settings and in the install confirmation dialog before anything installs. |
+| Usage monitoring | "Synced 3s ago" sits in the live card and turns amber when the data is stale. |
+| Expired passes | A red pass-ended card names the reason (time or data) and leads with "Buy another pass". |
+| First launch | A three-slide intro, skippable and replayable from Settings. |
 
 ## Notifications
 

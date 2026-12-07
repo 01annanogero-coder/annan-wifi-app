@@ -49,6 +49,7 @@ class Updater(
     @Volatile private var ready = false
     @Volatile private var checking = false
     @Volatile private var error: String? = null
+    @Volatile private var notes: String? = null
 
     fun status(): Map<String, Any?> = mapOf(
         "current" to current,
@@ -56,7 +57,12 @@ class Updater(
         "ready" to ready,
         "checking" to checking,
         "error" to error,
+        "notes" to notes,
+        "canInstall" to canInstall(),
     )
+
+    private fun canInstall(): Boolean =
+        Build.VERSION.SDK_INT < 26 || activity.packageManager.canRequestPackageInstalls()
 
     fun run() {
         val apk = pendingApk()
@@ -103,6 +109,7 @@ class Updater(
             )
             val version = release.getString("tag_name").removePrefix("v")
             latest = version
+            notes = release.optString("body").takeIf { it.isNotBlank() }
             if (!newer(version, current)) {
                 ready = false
                 return

@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_state.dart';
 import '../core/config.dart';
+import '../core/format.dart';
 import '../core/models.dart';
+import '../core/speed_test.dart';
 import 'scope.dart';
+import 'speed_page.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -35,6 +39,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
+    final u = s.update;
 
     return Scaffold(
       backgroundColor: kBg,
@@ -74,7 +79,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 10),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: Text('Portal address',
+                  child: const Text('Portal address',
                       style: TextStyle(
                           fontSize: 12.5, fontWeight: FontWeight.w700, color: kMuted)),
                 ),
@@ -130,7 +135,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   'Guests use http://192.168.137.1:8080. Change this only if the hotspot runs elsewhere.',
                   style: TextStyle(fontSize: 11.5, color: kMuted, height: 1.35),
                 ),
+                const SizedBox(height: 12),
+                const Divider(height: 1),
+                const SizedBox(height: 6),
+                _DiagRow(
+                  label: 'Wi-Fi',
+                  value: s.connectedToWifi ? 'Connected' : 'Not connected',
+                  color: s.connectedToWifi ? kOk : kMuted,
+                ),
+                _DiagRow(
+                  label: 'Portal',
+                  value: s.portalReachable ? 'Answering' : 'No answer',
+                  color: s.portalReachable ? kOk : kWarn,
+                ),
+                _DiagRow(
+                  label: 'Last sync',
+                  value: s.lastRefresh == null ? 'Never' : formatAgo(s.lastRefresh),
+                  color: s.lastRefresh == null
+                      ? kMuted
+                      : (s.syncStale ? kWarn : kOk),
+                ),
+                _DiagRow(
+                  label: 'Background',
+                  value: s.batteryOptimized ? 'Battery optimized' : 'Unrestricted',
+                  color: s.batteryOptimized ? kWarn : kOk,
+                ),
                 const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: s.refresh,
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                    label: const Text('Recheck connection'),
+                  ),
+                ),
+                const Divider(height: 1),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.settings_input_antenna_rounded, color: kBrand),
@@ -193,6 +232,57 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
           ),
+          _BatteryCard(state: s),
+          const _SectionLabel('SPEED'),
+          SectionCard(
+            padding: const EdgeInsets.fromLTRB(4, 4, 12, 12),
+            child: Column(
+              children: [
+                SwitchListTile(
+                  value: s.autoSpeedTest,
+                  onChanged: s.setAutoSpeedTest,
+                  secondary: const Icon(Icons.speed_rounded, color: kBrand),
+                  title: const Text('Automatic speed test',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                  subtitle: const Text(
+                    'One quick test (about 5 MB) every 6 hours while a pass is active.',
+                    style: TextStyle(fontSize: 12.5, color: kMuted),
+                  ),
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                ListTile(
+                  leading: const Icon(Icons.history_rounded, color: kBrand),
+                  title: const Text('Last test',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5)),
+                  subtitle: Text(
+                    s.lastSpeed == null
+                        ? 'Not tested yet'
+                        : '${formatMbps(s.lastSpeed!.downloadMbps)} down \u00b7 '
+                            '${formatMbps(s.lastSpeed!.uploadMbps)} up \u00b7 '
+                            '${s.lastSpeed!.latencyMs} ms',
+                    style: const TextStyle(fontSize: 12.5, color: kMuted),
+                  ),
+                  trailing: Text(
+                    s.lastSpeed == null ? '' : formatAgo(s.lastSpeed!.at),
+                    style: const TextStyle(fontSize: 11.5, color: kMuted),
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const SpeedTestPage()),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(left: 54, right: 0),
+                  child: OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => const SpeedTestPage()),
+                    ),
+                    icon: const Icon(Icons.speed_rounded),
+                    label: const Text('Check internet speed'),
+                  ),
+                ),
+              ],
+            ),
+          ),
           const _SectionLabel('UPDATES'),
           SectionCard(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
@@ -211,21 +301,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 Text(
-                  _updateLine(s.update),
+                  _updateLine(u),
                   style: const TextStyle(fontSize: 12.5, color: kMuted, height: 1.4),
                 ),
-                const SizedBox(height: 12),
-                if (s.update?.ready == true) ...[
+                if (u != null && u.hasUpdate) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF5FAFF),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFB2DDFF)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('What\u2019s new in ${u.latest}',
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w800, color: kInk)),
+                        const SizedBox(height: 5),
+                        Text(
+                          (u.notes?.trim().isNotEmpty ?? false)
+                              ? u.notes!
+                              : 'Bug fixes and improvements.',
+                          maxLines: 8,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, color: kMuted, height: 1.45),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                if (u?.canInstall == false) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Android is blocking installs from Annan Wi-Fi. Allow it once in the next screen.',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF7A2E0E), height: 1.4),
+                  ),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: s.openInstallSettings,
+                    icon: const Icon(Icons.settings_outlined, size: 18),
+                    label: const Text('Allow app installs'),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                if (u?.ready == true) ...[
                   FilledButton.icon(
-                    onPressed: s.installUpdate,
+                    onPressed: () => _confirmInstall(context, s),
                     icon: const Icon(Icons.download_done_rounded),
-                    label: Text('Install v${s.update?.latest}'),
+                    label: Text('Install v${u?.latest}'),
+                  ),
+                  const SizedBox(height: 8),
+                ] else if (u != null && u.hasUpdate) ...[
+                  OutlinedButton.icon(
+                    onPressed: null,
+                    icon: const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    label: Text('Downloading v${u.latest}\u2026'),
                   ),
                   const SizedBox(height: 8),
                 ],
                 OutlinedButton.icon(
-                  onPressed: s.update?.checking == true ? null : s.checkUpdate,
-                  icon: s.update?.checking == true
+                  onPressed: u?.checking == true ? null : s.checkUpdate,
+                  icon: u?.checking == true
                       ? const SizedBox(
                           width: 15,
                           height: 15,
@@ -235,7 +378,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Updates download quietly on Wi-Fi and Android asks before installing. No Play Store needed.',
+                  'Updates download quietly on Wi-Fi, verify their size and SHA-256, and Android asks before installing. No Play Store needed.',
                   style: TextStyle(fontSize: 11.5, color: kMuted, height: 1.4),
                 ),
               ],
@@ -265,12 +408,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   trailing: const Icon(Icons.open_in_new_rounded, size: 18, color: kMuted),
                   onTap: () => s.openUrl(Config.releasesUrl),
                 ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                ListTile(
+                  leading: const Icon(Icons.slideshow_rounded, color: kBrand),
+                  title: const Text('Show the intro again',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5)),
+                  trailing: const Icon(Icons.chevron_right_rounded, color: kMuted),
+                  onTap: s.replayOnboarding,
+                ),
               ],
             ),
           ),
           const SizedBox(height: 6),
           const Text(
-            'Annan Wi-Fi keeps your usage on the hotspot. The app stores only your portal address and alert preferences on this phone.',
+            'Annan Wi-Fi keeps your usage on the hotspot. The app stores only your portal address, alert preferences and last speed test on this phone.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 11.5, color: kMuted, height: 1.45),
           ),
@@ -279,15 +430,144 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _confirmInstall(BuildContext context, AppState s) async {
+    final u = s.update;
+    if (u == null) return;
+    final install = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Update to ${u.latest}?'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Text(
+              (u.notes?.trim().isNotEmpty ?? false)
+                  ? u.notes!
+                  : 'Bug fixes and improvements.',
+              style: const TextStyle(fontSize: 13, height: 1.45),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Later'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(s.canInstallApk ? 'Install' : 'Allow installs'),
+          ),
+        ],
+      ),
+    );
+    if (install != true) return;
+    if (s.canInstallApk) {
+      await s.installUpdate();
+    } else {
+      await s.openInstallSettings();
+    }
+  }
+
   String _updateLine(UpdateStatus? u) {
     if (u == null) return 'Checking GitHub for a newer build\u2026';
     if (u.checking) return 'Checking GitHub\u2026';
     final err = u.error;
     if (err != null && err.trim().isNotEmpty) return 'Could not check: $err';
-    if (u.ready) return 'Version ${u.latest} downloaded \u2014 ready to install.';
+    if (u.ready) return 'Version ${u.latest} downloaded \u2014 review the notes, then install.';
     if (u.hasUpdate) return 'Version ${u.latest} found. It downloads on Wi-Fi.';
     if (u.latest != null) return 'You are on the latest version.';
     return 'Automatic updates from GitHub releases.';
+  }
+}
+
+class _BatteryCard extends StatelessWidget {
+  const _BatteryCard({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final optimized = state.batteryOptimized;
+    return SectionCard(
+      color: optimized ? const Color(0xFFFFFCF5) : null,
+      borderColor: optimized ? const Color(0xFFFEDF89) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                optimized ? Icons.battery_alert_rounded : Icons.battery_saver_rounded,
+                color: optimized ? const Color(0xFFB54708) : kOk,
+                size: 22,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Keep alerts running',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, color: kInk),
+                ),
+              ),
+              if (!optimized) const StatusPill(label: 'Unrestricted', color: kOk),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            optimized
+                ? 'Android may pause Annan Wi-Fi in the background, so join, data and expiry alerts can be late. '
+                    'Set the app to Unrestricted in battery settings.'
+                : 'Android will keep the background monitor running. Alerts arrive without opening the app.',
+            style: TextStyle(
+              fontSize: 12.5,
+              color: optimized ? const Color(0xFF7A2E0E) : kMuted,
+              height: 1.45,
+            ),
+          ),
+          if (optimized) ...[
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: state.requestIgnoreBattery,
+              icon: const Icon(Icons.battery_charging_full_rounded, size: 18),
+              label: const Text('Allow background'),
+            ),
+            const SizedBox(height: 6),
+            TextButton(
+              onPressed: state.openAppSettings,
+              child: const Text('Open app settings'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DiagRow extends StatelessWidget {
+  const _DiagRow({required this.label, required this.value, required this.color});
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Text(label, style: const TextStyle(fontSize: 12.5, color: kMuted)),
+          const Spacer(),
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(value,
+              style: TextStyle(fontSize: 12.5, color: color, fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
   }
 }
 

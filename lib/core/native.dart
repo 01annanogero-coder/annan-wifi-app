@@ -173,6 +173,34 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  Future<void> openInstallSettings() async {
+    try {
+      await _update.invokeMethod<void>('openInstallSettings');
+    } catch (_) {}
+  }
+
+  /// True when Android may still stop the app in the background.
+  Future<bool> batteryOptimized() async {
+    try {
+      return await _app.invokeMethod<bool>('batteryOptimized') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens Android's "allow background activity" prompt for this app.
+  Future<void> requestIgnoreBattery() async {
+    try {
+      await _app.invokeMethod<void>('requestIgnoreBattery');
+    } catch (_) {}
+  }
+
+  Future<void> openAppSettings() async {
+    try {
+      await _app.invokeMethod<void>('openAppSettings');
+    } catch (_) {}
+  }
+
   Future<String> appVersion() async {
     try {
       return await _app.invokeMethod<String>('version') ?? '';

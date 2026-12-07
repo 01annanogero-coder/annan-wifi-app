@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../core/app_state.dart';
 import '../core/format.dart';
 import '../core/models.dart';
+import '../core/speed_test.dart';
 import 'scope.dart';
+import 'speed_page.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -45,14 +47,17 @@ class HomeScreen extends StatelessWidget {
               children: [
                 if (s.notice != null)
                   NoticeBanner(text: s.notice!, onClose: s.clearNotice),
+                if (s.connectedToWifi && !s.portalReachable && s.session != null)
+                  _StaleBanner(state: s),
                 if (!s.connectedToWifi)
                   _ConnectCard(state: s)
-                else if (s.lastRefresh == null)
+                else if (!s.firstSyncDone)
                   const _CheckingCard()
                 else if (!s.portalReachable && s.session == null)
                   _NoPortalCard(state: s)
                 else
                   _SessionSection(state: s),
+                _SpeedCard(state: s),
                 _StatsRow(state: s),
                 _ActionsCard(state: s),
                 if (s.update?.hasUpdate == true) _UpdateCard(state: s),
@@ -60,7 +65,7 @@ class HomeScreen extends StatelessWidget {
                 Text(
                   s.lastRefresh == null
                       ? 'Live figures come from the hotspot.'
-                      : 'Live figures from the hotspot \u00b7 updated ${formatAgo(s.lastRefresh)}.',
+                      : 'Time and data come from the hotspot every 5 seconds.',
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 11.5, color: kMuted),
                 ),
@@ -79,6 +84,41 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
+class _IssueText {
+  const _IssueText(this.title, this.body, {this.showAppInfo = false});
+
+  final String title;
+  final String body;
+  final bool showAppInfo;
+}
+
+_IssueText? _issueFor(String? reason) => switch (reason) {
+      'cancelled' => const _IssueText(
+          'Join cancelled',
+          'Android asked you to confirm ANNAN-WiFi. Tap Connect again, then choose Connect on the system dialog.',
+        ),
+      'timeout' => const _IssueText(
+          'Hotspot not found',
+          'ANNAN-WiFi was not in range, or the laptop\u2019s Mobile Hotspot is off. '
+              'Move closer to the laptop, check that the hotspot is on, then try again.',
+        ),
+      'permission' => const _IssueText(
+          'Android blocked the join',
+          'Annan Wi-Fi needs nearby Wi-Fi access. Allow it in the app settings, or join the network from Android Wi-Fi settings.',
+          showAppInfo: true,
+        ),
+      'lost' => const _IssueText(
+          'Connection dropped',
+          'You moved out of range, or the hotspot restarted. Tap Connect when you are back in range.',
+        ),
+      'failed' => const _IssueText(
+          'Could not join ANNAN-WiFi',
+          'Check that the hotspot is on and that the password has not changed, then try again.',
+          showAppInfo: true,
+        ),
+      _ => null,
+    };
+
 class _ConnectCard extends StatelessWidget {
   const _ConnectCard({required this.state});
 
@@ -86,7 +126,14 @@ class _ConnectCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final issue = _issueFor(state.connectErrorReason);
+    final title = issue?.title ?? 'One tap to get online';
+    final body = issue?.body ??
+        'Join ${state.wifiName}. The portal opens by itself \u2014 no typing the password, no browser.';
+
     return SectionCard(
+      color: issue == null ? null : const Color(0xFFFFFCF5),
+      borderColor: issue == null ? null : const Color(0xFFFEDF89),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -96,28 +143,48 @@ class _ConnectCard extends StatelessWidget {
                 width: 46,
                 height: 46,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFEAF2FD),
+                  color: issue == null ? const Color(0xFFEAF2FD) : const Color(0xFFFFF4E5),
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: const Icon(Icons.wifi_find_rounded, color: kBrand, size: 24),
+                child: Icon(
+                  issue == null ? Icons.wifi_find_rounded : Icons.wifi_off_rounded,
+                  color: issue == null ? kBrand : const Color(0xFFB54708),
+                  size: 24,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('One tap to get online',
-                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
+                    Text(title,
+                        style: const TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
                     const SizedBox(height: 3),
                     Text(
-                      'Join ${state.wifiName}. The portal opens by itself \u2014 no typing the password, no browser.',
-                      style: const TextStyle(fontSize: 13, color: kMuted, height: 1.35),
+                      body,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: issue == null ? kMuted : const Color(0xFF7A2E0E),
+                        height: 1.4,
+                      ),
                     ),
                   ],
                 ),
               ),
             ],
           ),
+          if (issue != null && state.connectErrorAt != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Icon(Icons.history_rounded, size: 13, color: kMuted),
+                const SizedBox(width: 5),
+                Text('Last attempt ${formatAgo(state.connectErrorAt)}',
+                    style: const TextStyle(fontSize: 11.5, color: kMuted)),
+              ],
+            ),
+          ],
           const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: state.connecting ? null : state.connect,
@@ -128,15 +195,26 @@ class _ConnectCard extends StatelessWidget {
                     child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
                   )
                 : const Icon(Icons.wifi_rounded),
-            label: Text(state.connecting ? 'Connecting\u2026' : 'Connect & open portal'),
+            label: Text(
+              state.connecting
+                  ? 'Connecting\u2026'
+                  : (issue == null ? 'Connect & open portal' : 'Try again'),
+            ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           Center(
             child: TextButton(
               onPressed: state.openWifiSettings,
               child: const Text('Use Android Wi-Fi settings instead'),
             ),
           ),
+          if (issue?.showAppInfo == true)
+            Center(
+              child: TextButton(
+                onPressed: state.openAppSettings,
+                child: const Text('Open app settings'),
+              ),
+            ),
           const Text(
             'Android asks you to confirm the network \u2014 its own security rule, not a password.',
             textAlign: TextAlign.center,
@@ -174,6 +252,48 @@ class _CheckingCard extends StatelessWidget {
   }
 }
 
+class _StaleBanner extends StatelessWidget {
+  const _StaleBanner({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return SectionCard(
+      color: const Color(0xFFFFFAEB),
+      borderColor: const Color(0xFFFEDF89),
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+      child: Row(
+        children: [
+          const Icon(Icons.wifi_off_rounded, size: 18, color: Color(0xFFB54708)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Hotspot isn\u2019t answering',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w800, fontSize: 13.5, color: kInk),
+                ),
+                Text(
+                  'Showing the last figures, synced ${formatAgo(state.lastRefresh)}. '
+                  'The laptop may be asleep or the portal may be restarting.',
+                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF7A2E0E), height: 1.4),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: state.refreshing ? null : state.refresh,
+            child: const Text('Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _NoPortalCard extends StatelessWidget {
   const _NoPortalCard({required this.state});
 
@@ -192,22 +312,47 @@ class _NoPortalCard extends StatelessWidget {
               const Icon(Icons.router_outlined, color: Color(0xFFB54708)),
               const SizedBox(width: 10),
               const Expanded(
-                child: Text('The portal is not answering',
+                child: Text('Hotspot isn\u2019t answering',
                     style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
               ),
-              StatusPill(label: 'No signal', color: kWarn),
+              const StatusPill(label: 'Portal down', color: kWarn),
             ],
           ),
           const SizedBox(height: 8),
           Text(
-            'You are on ${state.wifiName}, but ${state.portalUrl} did not respond. The hotspot laptop may be restarting.',
+            'You are on ${state.wifiName}, so you are in range, but ${state.portalUrl} did not respond. '
+            'The laptop may be asleep or the portal may be restarting.',
             style: const TextStyle(fontSize: 13, color: Color(0xFF7A2E0E), height: 1.4),
           ),
+          if (state.lastRefresh != null) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const Icon(Icons.history_rounded, size: 13, color: kMuted),
+                const SizedBox(width: 5),
+                Text('Last successful sync ${formatAgo(state.lastRefresh)}',
+                    style: const TextStyle(fontSize: 11.5, color: kMuted)),
+              ],
+            ),
+          ],
           const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: state.refreshing ? null : state.refresh,
-            icon: const Icon(Icons.refresh_rounded),
-            label: const Text('Try again'),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: state.refreshing ? null : state.refresh,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Test again'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: state.openWifiSettings,
+                  child: const Text('Wi-Fi settings'),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -336,22 +481,55 @@ class _OnlineCard extends StatelessWidget {
             color: tint,
           ),
           if (session.receipt.isNotEmpty) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Row(
               children: [
                 const Icon(Icons.receipt_long_outlined, size: 15, color: kMuted),
                 const SizedBox(width: 6),
                 Text('Receipt ${session.receipt}',
                     style: const TextStyle(fontSize: 12, color: kMuted)),
-                const Spacer(),
-                if (state.refreshing)
-                  const SizedBox(
-                      width: 13,
-                      height: 13,
-                      child: CircularProgressIndicator(strokeWidth: 1.6)),
               ],
             ),
           ],
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: state.syncStale ? kWarn : kOk,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                state.syncStale
+                    ? 'Last synced ${formatAgo(state.lastRefresh)}'
+                    : 'Synced ${formatAgo(state.lastRefresh)}',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: state.syncStale ? kWarn : kMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              if (state.refreshing)
+                const SizedBox(
+                    width: 13,
+                    height: 13,
+                    child: CircularProgressIndicator(strokeWidth: 1.6))
+              else
+                InkWell(
+                  onTap: state.refresh,
+                  borderRadius: BorderRadius.circular(999),
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(Icons.refresh_rounded, size: 16, color: kMuted),
+                  ),
+                ),
+            ],
+          ),
           const SizedBox(height: 14),
           FilledButton.icon(
             onPressed: () => state.goTab(1),
@@ -412,7 +590,11 @@ class _NoPassCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ended = lastSession != null;
+    final ranOutOfData =
+        ended && (lastSession!.mbUsed >= lastSession!.dataMb || lastSession!.dataMb <= 0);
     return SectionCard(
+      color: ended ? const Color(0xFFFFFBFA) : null,
+      borderColor: ended ? const Color(0xFFFECDCA) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -425,8 +607,11 @@ class _NoPassCard extends StatelessWidget {
                   color: const Color(0xFFFFF4E5),
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: const Icon(Icons.local_fire_department_rounded,
-                    color: Color(0xFFB54708), size: 24),
+                child: Icon(
+                  ended ? Icons.timer_off_rounded : Icons.local_fire_department_rounded,
+                  color: const Color(0xFFB54708),
+                  size: 24,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -439,9 +624,11 @@ class _NoPassCard extends StatelessWidget {
                     const SizedBox(height: 3),
                     Text(
                       ended
-                          ? 'Buy another pass to get back online.'
+                          ? (ranOutOfData
+                              ? 'You used all the data on your last pass. Buy another to get back online.'
+                              : 'Your time ran out. Buy another pass to get back online.')
                           : 'Buy a pass to start browsing. Data and time start when M-Pesa confirms.',
-                      style: const TextStyle(fontSize: 13, color: kMuted, height: 1.35),
+                      style: const TextStyle(fontSize: 13, color: kMuted, height: 1.4),
                     ),
                   ],
                 ),
@@ -449,22 +636,151 @@ class _NoPassCard extends StatelessWidget {
             ],
           ),
           if (ended) ...[
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                const Text('Last pass', style: TextStyle(fontSize: 12.5, color: kMuted)),
-                const Spacer(),
-                Text('${lastSession!.planName} \u00b7 used ${formatData(lastSession!.mbUsed)}',
-                    style: const TextStyle(
-                        fontSize: 12.5, color: kInk, fontWeight: FontWeight.w600)),
-              ],
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(11),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFECDCA)),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      const Text('Last pass',
+                          style: TextStyle(fontSize: 12.5, color: kMuted)),
+                      const Spacer(),
+                      Text(
+                        '${lastSession!.planName} \u00b7 used ${formatData(lastSession!.mbUsed)}',
+                        style: const TextStyle(
+                            fontSize: 12.5, color: kInk, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                  if (lastSession!.expiresAt.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        const Text('Ended',
+                            style: TextStyle(fontSize: 12.5, color: kMuted)),
+                        const Spacer(),
+                        Text(lastSession!.expiresAt,
+                            style: const TextStyle(fontSize: 12.5, color: kMuted)),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
             ),
           ],
           const SizedBox(height: 14),
           FilledButton.icon(
             onPressed: () => state.goTab(1),
             icon: const Icon(Icons.shopping_bag_outlined),
-            label: const Text('Buy a Wi-Fi pass'),
+            label: Text(ended ? 'Buy another pass' : 'Buy a Wi-Fi pass'),
+          ),
+          const SizedBox(height: 6),
+          const Center(
+            child: Text(
+              'Passes start at KES 10 \u00b7 pay with M-Pesa',
+              style: TextStyle(fontSize: 11.5, color: kMuted),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SpeedCard extends StatelessWidget {
+  const _SpeedCard({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final speed = state.speed;
+    final last = state.lastSpeed;
+    final running = speed.running;
+
+    return SectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEAF2FD),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.speed_rounded, color: kBrand, size: 22),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Internet speed',
+                        style: TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w800, color: kInk)),
+                    const SizedBox(height: 2),
+                    Text(
+                      running
+                          ? 'Testing now\u2026'
+                          : last != null
+                              ? 'Last tested ${formatAgo(last.at)}'
+                              : 'Not tested yet',
+                      style: const TextStyle(fontSize: 12, color: kMuted),
+                    ),
+                  ],
+                ),
+              ),
+              if (running)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: kBrand),
+                )
+              else if (last != null)
+                StatusPill(label: '${formatMbps(last.downloadMbps)} Mbps', color: kOk),
+            ],
+          ),
+          if (running) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Text('${formatMbps(speed.liveMbps)} Mbps',
+                    style: const TextStyle(
+                        fontSize: 20, fontWeight: FontWeight.w800, color: kBrand)),
+                const SizedBox(width: 6),
+                const Text('live', style: TextStyle(fontSize: 12, color: kMuted)),
+                const Spacer(),
+                TextButton(onPressed: state.stopSpeedTest, child: const Text('Stop')),
+              ],
+            ),
+          ] else if (last != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              '${formatMbps(last.downloadMbps)} down \u00b7 '
+              '${formatMbps(last.uploadMbps)} up \u00b7 ${last.latencyMs} ms',
+              style: const TextStyle(fontSize: 12.5, color: kMuted),
+            ),
+          ],
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const SpeedTestPage()),
+            ),
+            icon: Icon(running ? Icons.open_in_new_rounded : Icons.speed_rounded),
+            label: Text(
+              running
+                  ? 'View live test'
+                  : (last != null ? 'Check speed again' : 'Check internet speed'),
+            ),
           ),
         ],
       ),

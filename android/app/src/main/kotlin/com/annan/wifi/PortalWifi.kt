@@ -46,6 +46,7 @@ class PortalWifi(
 
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var bound: Network? = null
+    private var requestStartedAt = 0L
 
     @Volatile
     private var connecting = false
@@ -134,7 +135,11 @@ class PortalWifi(
 
                 override fun onUnavailable() {
                     connecting = false
-                    fail("cancelled")
+                    // The system dialog is dismissed either by the user or by
+                    // Android when the network is not in range. Long waits mean
+                    // "not found"; a quick cancel means the user backed out.
+                    val waited = System.currentTimeMillis() - requestStartedAt
+                    fail(if (waited >= 100_000) "timeout" else "cancelled")
                 }
 
                 override fun onLost(network: Network) {
@@ -146,10 +151,11 @@ class PortalWifi(
                 }
             }
             callback = cb
+            requestStartedAt = System.currentTimeMillis()
             cm.requestNetwork(request, cb, REQUEST_TIMEOUT_MS)
         } catch (e: Exception) {
             connecting = false
-            fail(e.message ?: "connect_failed")
+            fail(if (e is SecurityException) "permission" else "failed")
         }
     }
 
@@ -176,7 +182,7 @@ class PortalWifi(
             val id = wm.addNetwork(config)
             if (id == -1) {
                 connecting = false
-                fail("not_found")
+                fail("failed")
                 return
             }
             wm.disconnect()

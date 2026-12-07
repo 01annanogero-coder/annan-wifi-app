@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -129,6 +130,19 @@ class MainActivity : FlutterActivity() {
                     updater.installPending()
                     result.success(null)
                 }
+                "openInstallSettings" -> {
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        runCatching {
+                            startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:$packageName"),
+                                )
+                            )
+                        }
+                    }
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -147,6 +161,22 @@ class MainActivity : FlutterActivity() {
                         runCatching {
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         }
+                    }
+                    result.success(null)
+                }
+                "batteryOptimized" -> result.success(batteryOptimized())
+                "requestIgnoreBattery" -> {
+                    requestIgnoreBattery()
+                    result.success(null)
+                }
+                "openAppSettings" -> {
+                    runCatching {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$packageName"),
+                            )
+                        )
                     }
                     result.success(null)
                 }
@@ -187,8 +217,27 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    private fun requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33 &&
+    /** True when Android may still pause or kill the background watcher. */
+    private fun batteryOptimized(): Boolean = try {
+        val power = getSystemService(PowerManager::class.java)
+        !power.isIgnoringBatteryOptimizations(packageName)
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun requestIgnoreBattery() {
+        if (!batteryOptimized()) return
+        val direct = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:$packageName"),
+        )
+        val opened = runCatching { startActivity(direct) }.isSuccess
+        if (!opened) {
+            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        }
+    }
+
+    private fun requestNotificationPermission() {        if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFICATIONS)

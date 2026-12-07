@@ -118,6 +118,8 @@ class UpdateStatus {
     this.ready = false,
     this.checking = false,
     this.error,
+    this.notes,
+    this.canInstall = true,
   });
 
   final String current;
@@ -125,8 +127,23 @@ class UpdateStatus {
   final bool ready;
   final bool checking;
   final String? error;
+  final String? notes;
+  final bool canInstall;
 
-  bool get hasUpdate => latest != null && latest != current;
+  bool get hasUpdate => latest != null && _newer(latest!, current);
+
+  /// "1.2.10" > "1.2.9"; ignores anything after a "+" or "-".
+  static bool _newer(String a, String b) {
+    final pa = a.split(RegExp(r'[+-]')).first.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final pb = b.split(RegExp(r'[+-]')).first.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final length = pa.length > pb.length ? pa.length : pb.length;
+    for (var i = 0; i < length; i++) {
+      final x = i < pa.length ? pa[i] : 0;
+      final y = i < pb.length ? pb[i] : 0;
+      if (x != y) return x > y;
+    }
+    return false;
+  }
 
   factory UpdateStatus.fromJson(Map<String, dynamic> j) => UpdateStatus(
         current: (j['current'] as String?) ?? '',
@@ -134,5 +151,7 @@ class UpdateStatus {
         ready: (j['ready'] as bool?) ?? false,
         checking: (j['checking'] as bool?) ?? false,
         error: j['error'] as String?,
+        notes: j['notes'] as String?,
+        canInstall: (j['canInstall'] as bool?) ?? true,
       );
 }

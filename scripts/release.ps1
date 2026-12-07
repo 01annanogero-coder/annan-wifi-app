@@ -42,12 +42,17 @@ if (-not $password) {
 
 Write-Host "== $appName $version"
 
+$built = 'build\app\outputs\flutter-apk\app-release.apk'
+
 if (-not $SkipBuild) {
     if (-not (Test-Path 'android/key.properties')) {
         throw 'Missing android/key.properties. Copy the key backup before publishing.'
     }
     # Flutter writes JVM warnings to stderr; PowerShell 5.1 turns those into
     # terminating errors when $ErrorActionPreference is Stop. Let them through.
+    # Remove the previous artifact first: if the build fails, the script must
+    # not quietly package (and publish) the old APK.
+    Remove-Item $built -Force -ErrorAction SilentlyContinue
     $ErrorActionPreference = 'Continue'
     flutter build apk --release `
         --dart-define="WIFI_SSID=$ssid" `
@@ -57,7 +62,6 @@ if (-not $SkipBuild) {
     $ErrorActionPreference = 'Stop'
 }
 
-$built = 'build\app\outputs\flutter-apk\app-release.apk'
 if (-not (Test-Path $built)) { throw "Build did not produce $built" }
 
 New-Item -ItemType Directory -Force dist | Out-Null
