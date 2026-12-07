@@ -372,6 +372,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         'Join "$wifiSsid"\nPassword: $wifiPassword\nOr open $portalUrl');
   }
 
+  Future<void> sharePortal() async {
+    await bridge.shareText('Annan Wi-Fi \u2014 buy a pass here: $portalUrl');
+  }
+
   void clearNotice() {
     notice = null;
     notifyListeners();

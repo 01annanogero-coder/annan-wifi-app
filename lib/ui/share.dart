@@ -155,9 +155,15 @@ class _ShareScreenState extends State<ShareScreen> {
             ),
           const SizedBox(height: 4),
           FilledButton.icon(
-            onPressed: hasPassword || !_wifiTab
-                ? () => s.shareWifi()
-                : () => _copy(s.portalUrl, 'Portal link'),
+            onPressed: () {
+              if (_wifiTab && hasPassword) {
+                s.shareWifi();
+              } else if (!_wifiTab) {
+                s.sharePortal();
+              } else {
+                _copy(s.portalUrl, 'Portal link');
+              }
+            },
             icon: const Icon(Icons.ios_share_rounded),
             label: Text(_wifiTab ? 'Share the invite' : 'Share the link'),
           ),
