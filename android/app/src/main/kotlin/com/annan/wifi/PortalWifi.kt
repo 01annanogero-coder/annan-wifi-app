@@ -1,0 +1,240 @@
+package com.annan.wifi
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiConfiguration
+import android.net.wifi.WifiManager
+import android.net.wifi.WifiNetworkSpecifier
+import android.net.wifi.WifiNetworkSuggestion
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
+
+/**
+ * Joins the hotspot with as few taps as Android allows.
+ *
+ * Android 10+ has no public API to silently save and join a network. The
+ * supported flow is a WifiNetworkSpecifier request: Android itself shows a
+ * "Connect to ANNAN-WiFi?" dialog, so the guest still never types the
+ * password. The app then binds its process to that network so the WebView can
+ * reach the LAN portal even when mobile data is the phone's default route.
+ */
+class PortalWifi(
+    private val activity: Activity,
+    private val emit: (String, Map<String, Any?>) -> Unit,
+) {
+    companion object {
+        private const val PREFS = "annan_wifi"
+        private const val KEY_PORTAL = "portal_url"
+        private const val DEFAULT_PORTAL = "http://192.168.137.1:8080"
+        private const val REQUEST_TIMEOUT_MS = 120_000
+    }
+
+    private val cm = activity.getSystemService(ConnectivityManager::class.java)
+    private val wm = activity.applicationContext.getSystemService(WifiManager::class.java)
+    private val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val main = Handler(Looper.getMainLooper())
+
+    private var callback: ConnectivityManager.NetworkCallback? = null
+    private var bound: Network? = null
+
+    @Volatile
+    private var connecting = false
+
+    fun status(): Map<String, Any?> {
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        return mapOf(
+            "onWifi" to (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true),
+            "metered" to cm.isActiveNetworkMetered,
+            "validated" to (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true),
+            "bound" to (bound != null),
+            "connecting" to connecting,
+        )
+    }
+
+    fun setPortalUrl(url: String) {
+        val clean = url.trim().trimEnd('/')
+        if (clean.isNotEmpty()) prefs.edit().putString(KEY_PORTAL, clean).apply()
+    }
+
+    private fun portalUrl(): String = prefs.getString(KEY_PORTAL, DEFAULT_PORTAL) ?: DEFAULT_PORTAL
+
+    /** Fast reachability check against the portal's /api/ping. */
+    fun probePortal(timeoutMs: Int = 2000): Boolean {
+        return try {
+            val conn = URL("${portalUrl()}/api/ping").openConnection() as HttpURLConnection
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("Accept", "application/json")
+            val code = conn.responseCode
+            conn.inputStream?.use { it.readBytes() }
+            conn.disconnect()
+            code == 200
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun connect(ssid: String, password: String) {
+        if (ssid.isBlank()) {
+            fail("no_network")
+            return
+        }
+        if (connecting) return
+        connecting = true
+        thread(name = "annan-wifi-probe") {
+            val already = probePortal()
+            main.post {
+                if (already) {
+                    connecting = false
+                    succeeded(ssid)
+                    return@post
+                }
+                if (Build.VERSION.SDK_INT >= 29) {
+                    connectSpecifier(ssid, password)
+                } else {
+                    connectLegacy(ssid, password)
+                }
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun connectSpecifier(ssid: String, password: String) {
+        try {
+            // A suggestion lets the phone re-join later on its own. It is a
+            // best-effort extra: the specifier below is what opens the dialog.
+            if (password.length >= 8) {
+                runCatching {
+                    val suggestion = WifiNetworkSuggestion.Builder()
+                        .setSsid(ssid)
+                        .setWpa2Passphrase(password)
+                        .build()
+                    wm.addNetworkSuggestions(listOf(suggestion))
+                }
+            }
+
+            val builder = WifiNetworkSpecifier.Builder().setSsid(ssid)
+            if (password.isNotEmpty()) builder.setWpa2Passphrase(password)
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .setNetworkSpecifier(builder.build())
+                .build()
+
+            callback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    connecting = false
+                    runCatching { cm.bindProcessToNetwork(network) }
+                    bound = network
+                    succeeded(ssid)
+                }
+
+                override fun onUnavailable() {
+                    connecting = false
+                    fail("cancelled")
+                }
+
+                override fun onLost(network: Network) {
+                    if (network == bound) {
+                        bound = null
+                        runCatching { cm.bindProcessToNetwork(null) }
+                        emitOnMain("wifi", mapOf("connected" to false, "reason" to "lost"))
+                    }
+                }
+            }
+            callback = cb
+            cm.requestNetwork(request, cb, REQUEST_TIMEOUT_MS)
+        } catch (e: Exception) {
+            connecting = false
+            fail(e.message ?: "connect_failed")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @SuppressLint("MissingPermission")
+    private fun connectLegacy(ssid: String, password: String) {
+        if (activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            connecting = false
+            fail("permission")
+            return
+        }
+        try {
+            val config = WifiConfiguration().apply {
+                SSID = "\"$ssid\""
+                if (password.isEmpty()) {
+                    allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE)
+                } else {
+                    preSharedKey = "\"$password\""
+                    allowedKeyManagement.set(WifiConfiguration.KeyMgmt.WPA_PSK)
+                }
+            }
+            val id = wm.addNetwork(config)
+            if (id == -1) {
+                connecting = false
+                fail("not_found")
+                return
+            }
+            wm.disconnect()
+            wm.enableNetwork(id, true)
+            wm.reconnect()
+            thread(name = "annan-wifi-legacy") {
+                repeat(30) {
+                    if (probePortal(1200)) {
+                        main.post {
+                            connecting = false
+                            succeeded(ssid)
+                        }
+                        return@thread
+                    }
+                    Thread.sleep(1000)
+                }
+                main.post {
+                    connecting = false
+                    fail("timeout")
+                }
+            }
+        } catch (e: Exception) {
+            connecting = false
+            fail(e.message ?: "connect_failed")
+        }
+    }
+
+    fun disconnect() {
+        callback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+        callback = null
+        bound = null
+        connecting = false
+        runCatching { cm.bindProcessToNetwork(null) }
+    }
+
+    fun release() = disconnect()
+
+    private fun succeeded(ssid: String) {
+        emitOnMain(
+            "wifi",
+            mapOf("connected" to true, "ssid" to ssid, "portal" to portalUrl()),
+        )
+    }
+
+    private fun fail(reason: String) {
+        emitOnMain("wifi", mapOf("connected" to false, "reason" to reason))
+    }
+
+    private fun emitOnMain(type: String, data: Map<String, Any?>) {
+        main.post { emit(type, data) }
+    }
+}

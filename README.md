@@ -1,0 +1,172 @@
+﻿<h1 align="center">Annan Wi-Fi</h1>
+
+<p align="center">One tap to join the hotspot. Live time and data left. Alerts before a pass runs out. A QR code for sharing. Self-updating.</p>
+
+<p align="center"><img src="docs/screenshots/home.png" alt="Home screen: online, 18h 41m left, 983 MB of 1.5 GB used" width="300"></p>
+
+Annan Wi-Fi is the Android companion for the pay-as-you-go hotspot on the shop
+laptop. It is a thin Flutter shell around the existing captive portal
+(`http://192.168.137.1:8080`) that removes the two annoying parts of buying
+Wi-Fi: typing the network password and finding the portal in a browser.
+
+The portal still does the selling. This app handles the part a browser cannot:
+telling you what is left, warning you before it runs out, and getting you back
+on the Wi-Fi next time.
+
+## Download
+
+Get the latest APK from **[Releases](https://github.com/01annanogero-coder/annan-wifi-app/releases/latest)**
+(Android 7.0+). Open it on the phone; the first time, Android asks you to allow
+installing apps from your browser or file manager.
+
+## What it does
+
+| | |
+| --- | --- |
+| **One-tap join** | Tap **Connect & open portal**. Android shows its own "Connect to ANNAN-WiFi?" dialog (there is no silent-join API on modern Android), the phone joins without the password being typed, and the portal opens inside the app. |
+| **Portal shell** | The full payment flow Ã¢â‚¬â€ plans, M-Pesa number, STK prompt, session Ã¢â‚¬â€ runs in an in-app WebView. No browser, no address bar. |
+| **Live usage** | Time left and data left, refreshed from the hotspot every 5 s, with a countdown that ticks every second while the app is open. |
+| **Background alerts** | A small ongoing notification watches the hotspot even when the app is closed. It tells you when you have joined and have no pass, at 80% and 95% data, at 10 and 2 minutes left, and when a pass ends. |
+| **QR sharing** | A standard `WIFI:` QR code with the network name and password, plus the portal link. Anyone can scan it with a normal camera to join. |
+| **Self-update** | Checks this repository's latest release on launch, downloads quietly on Wi-Fi, verifies size and SHA-256, and hands the APK to Android's installer. No Play Store. |
+
+<p align="center">
+  <img src="docs/screenshots/portal.png" alt="Portal inside the app: plans and M-Pesa" width="240">
+  <img src="docs/screenshots/share.png" alt="Wi-Fi QR code and credentials" width="240">
+  <img src="docs/screenshots/notifications.png" alt="Ongoing notification with live time and data left" width="240">
+</p>
+
+## How the one-tap join works
+
+Android 10 and newer do not let apps save a Wi-Fi network and connect to it
+silently. The supported path is a `WifiNetworkSpecifier`: the app names the
+network and the passphrase, Android shows a single confirmation dialog, and on
+approval the network is available to the app. The app then binds its process to
+that network so the WebView can reach the LAN portal even while mobile data is
+the phone's default route.
+
+- **Android 10+**: system dialog, no password typing. A `WifiNetworkSuggestion`
+  is added as a best-effort extra so the phone can re-join on its own later.
+- **Android 7Ã¢â‚¬â€œ9**: the legacy `WifiManager.addNetwork` path is used. Android
+  requires location permission for that API, so the app asks once if needed.
+- If the phone is already on the hotspot, the app skips all of this and just
+  opens the portal.
+
+The Wi-Fi password has to be inside the APK for this to work. It is injected at
+build time from `wifi.local.json` (git-ignored) and is also printed on the sign
+at the shop, so it is not a secret from guests. After joining, the app refreshes
+the credentials from the portal's `/api/wifi`, so a password change reaches
+installed copies without a rebuild.
+
+## Live data
+
+The app polls the portal's JSON API:
+
+| Endpoint | Used for |
+| --- | --- |
+| `GET /api/me` | The caller's newest session: plan, `mb_used`, `data_left_mb`, `percent_used`, `seconds_left`, receipt, status |
+| `GET /api/session/<id>` | The session the WebView just navigated to (`/session/<id>`), so the countdown starts the moment a pass is bought |
+| `GET /api/wifi` | SSID, passphrase, portal URL (refreshes the built-in values) |
+| `GET /api/plans` | Plan list, if the app ever needs it outside the WebView |
+| `GET /api/ping` | Cheap reachability check, used before every join and poll |
+
+`mb_used` is written by the hotspot's enforcement layer every 5 seconds, so the
+numbers are live, not estimates. The app needs portal version **1.1 or newer**;
+older portals return 404 for `/api/*` and the app still works as a WebView
+shell, just without live figures or alerts. The exact shapes are in
+[docs/API.md](docs/API.md).
+
+## Notifications
+
+Alerts run in a foreground service (`specialUse` type) that starts when you
+turn on **Background alerts** and comes back with the app after a restart.
+
+| Channel | When |
+| --- | --- |
+| `wifi_join` | You joined the hotspot and have no active pass Ã¢â‚¬â€ "Buy a Wi-Fi pass to browse" |
+| `usage_alerts` | 80% and 95% of data used; 10 and 2 minutes left; pass ended |
+| `watch_status` | The quiet ongoing notification with the live time/data left |
+| `updates` | A new release is downloaded and ready to install |
+
+Each alert is posted once per pass; the app remembers which thresholds have
+already fired. Tapping any notification opens the portal. Notifications require
+Android's permission (asked when you enable alerts, and from Settings).
+
+## Building from source
+
+Requires Flutter 3.47+ and the Android SDK (API 36). Java 17 comes from Android
+Studio.
+
+```powershell
+git clone https://github.com/01annanogero-coder/annan-wifi-app.git
+cd annan-wifi
+copy wifi.local.example.json wifi.local.json   # then edit the password
+flutter pub get
+flutter build apk --debug
+```
+
+For a signed release, create `android/key.properties` pointing at your keystore
+(see `android/.gitignore`); without it the build falls back to the debug key.
+Then:
+
+```powershell
+scripts\release.ps1              # build, sign, verify, hash, back up
+scripts\release.ps1 -Publish     # ... and create the GitHub release
+```
+
+`release.ps1` reads the version from `pubspec.yaml`, injects `WIFI_SSID`,
+`WIFI_PASSWORD`, `PORTAL_URL` and `APP_VERSION` with `--dart-define`, checks the
+APK signature, copies it to `dist/AnnanWiFi-<version>.apk`, writes the SHA-256,
+and keeps a backup next to the keystore.
+
+## How updates work
+
+On every launch the app reads
+`https://api.github.com/repos/01annanogero-coder/annan-wifi-app/releases/latest`.
+If the tag is newer and Wi-Fi is available, it downloads the release APK into
+app-private storage, checks its byte size and SHA-256 (GitHub provides both),
+and installs it through `PackageInstaller` Ã¢â‚¬â€ which means Android shows its own
+"Update this app?" prompt. The next launch (or Settings Ã¢â€ â€™ Install) does the same.
+An update only installs over an APK signed with the same key, so the keystore in
+`keys/` must never be lost.
+
+## Project layout
+
+```
+lib/
+  core/      config, portal API client, models, native bridge, app state
+  ui/        Home, Browse (WebView), Share (QR), Settings
+android/app/src/main/kotlin/com/annan/wifi/
+  MainActivity.kt      method/event channels
+  PortalWifi.kt        WifiNetworkSpecifier + legacy join, process binding
+  Notifier.kt          channels and notification builders
+  WifiWatchService.kt  foreground watcher, live notification, threshold alerts
+  Updater.kt           GitHub release check, download, PackageInstaller
+scripts/release.ps1    build + sign + verify + publish
+docs/API.md            the portal endpoints this app expects
+```
+
+## Privacy
+
+No analytics, no accounts, no tracking. The app stores the portal address, the
+Wi-Fi credentials fetched from the hotspot, and your alert preferences on the
+phone. Usage and payments stay in the hotspot's own database.
+
+## Known limitations
+
+- Android always shows its own confirmation before joining a network; one tap in
+  the app plus one "Connect" is the minimum possible on Android 10+.
+- The phone must be within range of the hotspot, and the laptop must be awake
+  for the portal to answer.
+- Background alerts need the ongoing notification to stay visible; some phones
+  kill foreground services aggressively under battery savers, which stops the
+  alerts (the app still works while open).
+- The portal is plain HTTP on a LAN address, so cleartext traffic is allowed for
+  it; the app does not talk to anything else over cleartext.
+- The Wi-Fi password is recoverable from the APK. That is the cost of one-tap
+  joining; it is the same password printed on the sign.
+
+## License
+
+MIT Ã¢â‚¬â€ see [LICENSE](LICENSE).
+
