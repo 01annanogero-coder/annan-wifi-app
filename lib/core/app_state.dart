@@ -24,6 +24,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   String wifiSsid = Config.wifiSsid;
   String wifiPassword = Config.wifiPassword;
 
+  /// Stable id for this install. Sent to the portal so a pass follows the phone
+  /// across reconnects instead of being tied to one DHCP address.
+  String deviceId = '';
+
   WifiStatus wifi = const WifiStatus();
   bool portalReachable = false;
   bool ready = false;
@@ -78,7 +82,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     wifiSsid = _readPref('wifi_ssid') ?? Config.wifiSsid;
     wifiPassword = _readPref('wifi_password') ?? Config.wifiPassword;
     _lastSessionId = _readPref('last_session_id');
-    _api = PortalApi(portalUrl);
+    deviceId = _readPref('device_id') ?? _newDeviceId();
+    if (_readPref('device_id') == null) {
+      unawaited(_prefs.setString('device_id', deviceId));
+    }
+    _api = PortalApi(portalUrl, device: deviceId);
 
     autoSpeedTest = _prefs.getBool('auto_speed_test') ?? true;
     lastSpeed = SpeedTestResult.fromPrefs(_readPref('last_speed'));
@@ -136,6 +144,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   String? _readPref(String key) {
     final v = _prefs.getString(key)?.trim();
     return (v == null || v.isEmpty) ? null : v;
+  }
+
+  String _newDeviceId() {
+    final random = math.Random.secure();
+    const hex = '0123456789abcdef';
+    return List.generate(24, (_) => hex[random.nextInt(16)]).join();
   }
 
   void _startTimers() {
@@ -450,7 +464,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final clean = url.trim();
     if (clean.isEmpty) return;
     portalUrl = clean.endsWith('/') ? clean.substring(0, clean.length - 1) : clean;
-    _api = PortalApi(portalUrl);
+    _api = PortalApi(portalUrl, device: deviceId);
     await _prefs.setString('portal_url', portalUrl);
     await bridge.setPortalUrl(portalUrl);
     await refresh();

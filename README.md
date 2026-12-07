@@ -26,6 +26,7 @@ installing apps from your browser or file manager.
 | **One-tap join** | Tap **Connect & open portal**. Android shows its own "Connect to device" dialog (there is no silent-join API on modern Android), the phone joins without the password being typed, and the portal opens inside the app. |
 | **Portal shell** | The full payment flow (plans, M-Pesa number, STK prompt, session) runs in an in-app WebView. No browser, no address bar. |
 | **Live usage** | Time left and data left, refreshed from the hotspot every 5 s, with a countdown that ticks every second while the app is open. Every figure shows when it was last synced. |
+| **Reconnect-safe pass** | A pass follows the phone, not one DHCP address. The app sends a stable device id, the portal re-keys the pass when the phone comes back on a new address, and buying again merges the remaining data and time into the new pass instead of leaving two active passes. |
 | **Speed test** | A dial with a 0-100+ Mbps scale, live download and upload readings, latency and data used, plus **Stop**. An automatic quick test runs at most every 6 hours while a pass is active. |
 | **Background alerts** | A small ongoing notification watches the hotspot even when the app is closed. It tells you when you have joined and have no pass, at 80% and 95% data, at 10 and 2 minutes left, and when a pass ends. |
 | **Honest failures** | When a join fails it says why: user cancelled, hotspot not found or out of range, Android blocked it, or the phone is connected but the portal is not answering. |
@@ -93,6 +94,13 @@ Android gives a phone a new DHCP address when it rejoins the hotspot (its MAC is
 randomised per network). Since passes are enforced by address, the app remembers
 the pass id and calls `POST /api/adopt` to re-key it to the phone's new address,
 so an hour of paid time does not disappear just because the Wi-Fi was toggled.
+
+The app also carries a stable **device id** (`X-Device`, plus the
+`annan_device` cookie in the WebView). The portal prefers that identity over the
+address and re-keys the pass automatically when it sees the device on a new one,
+so a reconnect through Android's Wi-Fi settings does not lose the subscription.
+Buying again while a pass is active merges the old pass's remaining data and
+time into the new one; there is only ever one active pass per device.
 
 ## Speed test
 

@@ -6,9 +6,19 @@ import 'models.dart';
 
 /// Thin client for the portal's JSON API (`app/portal.py`).
 class PortalApi {
-  PortalApi(String baseUrl) : baseUrl = _normalise(baseUrl);
+  PortalApi(String baseUrl, {this.device = ''}) : baseUrl = _normalise(baseUrl);
 
   final String baseUrl;
+
+  /// Stable per-install id. The portal uses it to keep a pass attached to this
+  /// phone when Android hands it a new address after reconnecting.
+  final String device;
+
+  Map<String, String> get _headers => {
+        'Accept': 'application/json',
+        'Cache-Control': 'no-cache',
+        if (device.isNotEmpty) 'X-Device': device,
+      };
 
   static String _normalise(String url) {
     var u = url.trim();
@@ -23,10 +33,7 @@ class PortalApi {
       {Duration timeout = const Duration(seconds: 3)}) async {
     try {
       final res = await http
-          .get(Uri.parse('$baseUrl$path'), headers: const {
-            'Accept': 'application/json',
-            'Cache-Control': 'no-cache',
-          })
+          .get(Uri.parse('$baseUrl$path'), headers: _headers)
           .timeout(timeout);
       if (res.statusCode != 200) return null;
       final body = jsonDecode(res.body);
@@ -85,9 +92,9 @@ class PortalApi {
       final res = await http
           .post(
             Uri.parse('$baseUrl/api/adopt'),
-            headers: const {
+            headers: {
               'Content-Type': 'application/json',
-              'Accept': 'application/json',
+              ..._headers,
             },
             body: jsonEncode({'session': id}),
           )

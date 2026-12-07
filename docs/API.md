@@ -1,17 +1,39 @@
 # Portal API used by the app
 
-The companion app expects the hotspot portal (`app/portal.py`, version 1.1+)
-to expose these public, read-only JSON endpoints. No authentication, no
-cookies. All responses are `application/json` with `Cache-Control: no-store`.
+The companion app expects the hotspot portal (`app/portal.py`, version 1.2+)
+to expose these JSON endpoints. No authentication, no cookies required for the
+API itself. All responses are `application/json` with `Cache-Control: no-store`.
 
 If an older portal is deployed, `/api/*` answers 404 or redirects to HTML; the
 app treats that as "live figures unavailable" and still works as a WebView
 shell.
 
+## Device identity
+
+An address is not a stable identity: Android hands out a new DHCP address when a
+phone rejoins, and randomises the MAC per network. The portal keys a pass by a
+device token as well:
+
+- The app sends `X-Device: <24 hex chars>` on every API request. The token is
+  generated once at first launch and kept in app storage.
+- The app also sets the same value as the `annan_device` cookie in the WebView,
+  so the `/pay` request made by the portal page tags the session. The portal
+  sets that cookie on every HTML page for browser guests too.
+
+`GET /api/me` lookup order:
+
+1. active session for this device, re-keyed to the caller's current address if
+   it has moved;
+2. exact client key (`<ip>|<mac>` or `<ip>`);
+3. the `/24` fallback.
+
+A legacy session found without a device gets the token attached, so the next
+address change does not orphan it.
+
 ## `GET /api/ping`
 
 ```json
-{ "ok": true, "service": "annan-wifi", "version": "1.1" }
+{ "ok": true, "service": "annan-wifi", "version": "1.2" }
 ```
 
 Cheap reachability probe. Used before joining the Wi-Fi, before every poll, and
@@ -19,8 +41,7 @@ by the background watcher (every 20 s).
 
 ## `GET /api/me`
 
-The caller's newest session, matched by client key (`<ip>|<mac>` first, then
-`<ip>`, newest `created_at` wins).
+The caller's pass, matched by device or address:
 
 ```json
 {
@@ -71,9 +92,8 @@ Cheap poll while waiting for M-Pesa. `"unknown"` for an unknown id.
 ## `POST /api/adopt`
 
 Body: `{"session": "<id>"}`. Re-keys an **active** pass to the caller's current
-address. Phones come back on a new DHCP address after rejoining (Android
-randomises the MAC per network), and passes are enforced by address, so without
-this a guest's remaining time and data would look lost.
+address. If the request carries a device token, it is stored on the session too,
+so later reconnects no longer need the id.
 
 | Result | Meaning |
 | --- | --- |
@@ -83,7 +103,15 @@ this a guest's remaining time and data would look lost.
 
 The session id is a bearer token: whoever knows it is treated as the guest. It
 appears in the `/session/<id>` URL after payment, and the app remembers it per
-device. This is what lets the app restore a pass after the phone's IP changes.
+device.
+
+## Repeat purchases
+
+When a payment activates, any other active pass for the same device (or, for
+legacy rows without a device, the same address) is merged: its remaining data
+and seconds are added to the new pass, and the old row becomes `merged`. Exactly
+one pass is active per device, so the enforcer, the app and the portal all read
+the same subscription.
 
 ## `GET /api/wifi`
 
@@ -122,7 +150,7 @@ which is git-ignored and regenerated from the live Windows hotspot by
 - `seconds_left` is `0` unless `status` is `active`; the app counts down locally
   between polls and recomputes the expiry from each response.
 - `percent_used` is an integer `0–100`, clamped.
-- Status values: `pending`, `active`, `expired`, `revoked`, `failed`.
+- Status values: `pending`, `active`, `expired`, `revoked`, `failed`, `merged`.
 - Timestamps are naive local time (`Africa/Nairobi`), `YYYY-MM-DD HH:MM:SS`.
 - A session can stay `active` for a few seconds after its real expiry; the app
   treats `seconds_left == 0` as ended.

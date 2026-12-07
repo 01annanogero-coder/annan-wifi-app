@@ -103,7 +103,31 @@ class _PortalScreenState extends State<PortalScreen> {
       );
     _controller = controller;
     _loading = true;
-    controller.loadRequest(Uri.parse(state.portalUrl), headers: const {
+    _loadWithDeviceCookie(controller, state);
+  }
+
+  /// The portal tags payments with the `annan_device` cookie, so the pass can
+  /// follow this phone when Android gives it a new address. Setting it before
+  /// the first load also covers the `/pay` request made by the page itself.
+  Future<void> _loadWithDeviceCookie(
+      WebViewController controller, AppState state) async {
+    final host = Uri.tryParse(state.portalUrl)?.host ?? '';
+    if (host.isNotEmpty && state.deviceId.isNotEmpty) {
+      try {
+        await WebViewCookieManager().setCookie(
+          WebViewCookie(
+            name: 'annan_device',
+            value: state.deviceId,
+            domain: host,
+            path: '/',
+          ),
+        );
+      } catch (_) {
+        // Old WebView or a cookie manager that refuses the domain: the app's
+        // X-Device header still covers the API side.
+      }
+    }
+    await controller.loadRequest(Uri.parse(state.portalUrl), headers: const {
       'X-App': 'annan-wifi-android',
     });
   }

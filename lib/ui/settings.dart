@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/app_state.dart';
 import '../core/config.dart';
@@ -415,6 +416,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5)),
                   trailing: const Icon(Icons.chevron_right_rounded, color: kMuted),
                   onTap: s.replayOnboarding,
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                ListTile(
+                  leading: const Icon(Icons.fingerprint_rounded, color: kBrand),
+                  title: const Text('This device',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5)),
+                  subtitle: Text(
+                    s.deviceId,
+                    style: const TextStyle(fontSize: 11.5, color: kMuted),
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Copy device id',
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: s.deviceId));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Device id copied')),
+                      );
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 17, color: kMuted),
+                  ),
                 ),
               ],
             ),
